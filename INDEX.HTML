@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <title>EV Route & Place Finder</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    html, body, #map { height: 100%; width: 100%; overflow: hidden; }
+    .top-card {
+      position: fixed; top: 14px; left: 14px; right: 14px; z-index: 10;
+      background: #fff; border-radius: 18px; padding: 12px;
+      box-shadow: 0 4px 18px rgba(0,0,0,0.18); max-width: 520px; margin: 0 auto;
+    }
+    .search-row { display: flex; gap: 8px; }
+    .search-row input {
+      flex: 1; padding: 11px 14px; border: none; border-radius: 12px;
+      background: #f1f3f4; font-size: 15px; outline: none;
+    }
+    .search-row button {
+      padding: 0 16px; border: none; border-radius: 12px; background: #1a73e8;
+      color: #fff; font-weight: 600; font-size: 14px; cursor: pointer;
+    }
+    .toggle-row { display: flex; gap: 8px; margin-top: 10px; }
+    .toggle-btn {
+      flex: 1; padding: 9px; border: none; border-radius: 10px;
+      font-size: 13px; font-weight: 600; cursor: pointer; transition: 0.2s;
+      background: #e8eaed; color: #3c4043;
+    }
+    .toggle-btn.active-ev { background: #188038; color: #fff; }
+    .toggle-btn.active-place { background: #1a73e8; color: #fff; }
+    .loader {
+      display: none; text-align: center; font-size: 13px; color: #1a73e8;
+      font-weight: 600; margin-top: 8px;
+    }
+    .bottom-card {
+      position: fixed; bottom: 16px; left: 14px; right: 14px; z-index: 10;
+      background: #fff; border-radius: 22px; padding: 18px;
+      box-shadow: 0 -2px 24px rgba(0,0,0,0.22); max-width: 520px; margin: 0 auto;
+      display: none; animation: slideUp 0.25s ease-out;
+    }
+    @keyframes slideUp { from { transform: translateY(100%); } to { transform: translateY(0); } }
+    .card-header { display: flex; justify-content: space-between; align-items: center; }
+    .card-title { font-size: 18px; font-weight: 700; color: #202124; }
+    .close-btn { font-size: 20px; color: #5f6368; background: none; border: none; cursor: pointer; padding: 4px 8px; }
+    .card-badge { font-size: 13px; font-weight: 700; margin: 6px 0; color: #0d652d; }
+    .card-address { font-size: 13px; color: #5f6368; margin-bottom: 10px; }
+    .card-details {
+      background: #f8f9fa; border-radius: 12px; padding: 10px 12px;
+      font-size: 13px; color: #202124; line-height: 1.45;
+      max-height: 120px; overflow-y: auto; margin-bottom: 12px; white-space: pre-line;
+    }
+    .nav-btn {
+      display: block; width: 100%; text-align: center; text-decoration: none;
+      background: #188038; color: #fff; font-weight: 700; font-size: 15px;
+      padding: 13px; border-radius: 14px;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="top-card">
+    <div class="search-row">
+      <input id="searchInput" type="text" placeholder="Enter destination to find EV chargers..." />
+      <button id="btnSearch">Search</button>
+    </div>
+    <div class="toggle-row">
+      <button id="btnEv" class="toggle-btn active-ev">⚡ EV Route Chargers</button>
+      <button id="btnPlace" class="toggle-btn">🍽️ Places & Dining</button>
+    </div>
+    <div id="loader" class="loader">Searching...</div>
+  </div>
+
+  <div id="map"></div>
+
+  <div id="bottomCard" class="bottom-card">
+    <div class="card-header">
+      <div id="cardTitle" class="card-title"></div>
+      <button id="btnClose" class="close-btn">✕</button>
+    </div>
+    <div id="cardBadge" class="card-badge"></div>
+    <div id="cardAddress" class="card-address"></div>
+    <div id="cardDetails" class="card-details"></div>
+    <a id="navBtn" class="nav-btn" href="#" target="_blank">🧭 Navigate in Google Maps</a>
+  </div>
+
+  <script>
+    const API_KEY = "AIzaSyCvf_atg02Vfg9QXmKFfCL6DZHCb12MnD0";
+    const PLACES_URL = ["https:/", "://googleapis.com", "v1", "places:searchText"].join("/");
+    const ROUTES_URL = ["https:/", "://googleapis.com", "directions", "v2:computeRoutes"].join("/");
+    const MAPS_JS_URL = ["https:/", "://googleapis.com", "maps", "api", "js"].join("/") + `?key=${API_KEY}&libraries=geometry&callback=initMap`;
+    const PIN_BASE = ["https:/", "://google.com", "mapfiles", "ms", "icons"].join("/");
+
+    let map, routePolyline, isEvMode = true;
+    let markers = [];
+    let currentPos = { lat: 7.1897, lng: 100.5954 };
+
+    function initMap() {
+      map = new google.maps.Map(document.getElementById("map"), {
+        center: currentPos,
+        zoom: 13,
+        disableDefaultUI: true,
+        zoomControl: true
+      });
+
+      if (navigator.geolocation) {
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            currentPos = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+            map.setCenter(currentPos);
+            new google.maps.Marker({
+              position: currentPos,
+              map: map,
+              title: "Your Location",
+              icon: {
+                path: google.maps.SymbolPath.CIRCLE,
+                scale: 8,
+                fillColor: "#1A73E8",
+                fillOpacity: 1,
+                strokeColor: "#ffffff",
+                strokeWeight: 2
+              }
+            });
+          },
+          () => console.log("Using default location")
+        );
+      }
+    }
+
+    function setMode(ev) {
+      isEvMode = ev;
+      closeCard();
+      const input = document.getElementById("searchInput");
+      const btnEv = document.getElementById("btnEv");
+      const btnPlace = document.getElementById("btnPlace");
+
+      if (ev) {
+        input.placeholder = "Enter destination to find EV chargers...";
+        btnEv.className = "toggle-btn active-ev";
+        btnPlace.className = "toggle-btn";
+      } else {
+        input.placeholder = "Search cafes, restaurants, places...";
+        btnPlace.className = "toggle-btn active-place";
+        btnEv.className = "toggle-btn";
+      }
+    }
+
+    function clearMap() {
+      markers.forEach(m => m.setMap(null));
+      markers = [];
+      if (routePolyline) {
+        routePolyline.setMap(null);
+        routePolyline = null;
+      }
+    }
+
+    async function performSearch() {
+      const query = document.getElementById("searchInput").value.trim();
+      if (!query) return alert("Please enter a destination or place name.");
+
+      document.getElementById("loader").style.display = "block";
+      closeCard();
+      clearMap();
+
+      try {
+        if (isEvMode) {
+          await runEvRouteSearch(query);
+        } else {
+          await runPlacesSearch(query);
+        }
+      } catch (err) {
+        alert("Error: " + err.message);
+      } finally {
+        document.getElementById("loader").style.display = "none";
+      }
+    }
+
+    async function runEvRouteSearch(destinationQuery) {
+      const destRes = await fetch(PLACES_URL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Goog-Api-Key": API_KEY,
+          "X-Goog-FieldMask": "places.displayName,places.formattedAddress,places.location"
+        },
+        body: JSON.stringify({ textQuery: destinationQuery, maxResultCount: 1 })
+      });
+      const destData = await destRes.json();
+      if (!destData.places || destData.places.length === 0) {
+        return alert("Destination not found.");
+      }
+
+      const dest = destData.places[0];
+      const destPos = { lat: dest.location.latitude, lng: dest.location.longitude };
+
+      const routeRes = await fetch(ROUTES_URL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Goog-Api-Key": API_KEY,
+          "X-Goog-FieldMask": "routes.polyline.encodedPolyline"
+        },
+        body: JSON.stringify({
+          origin: { location: { latLng: { latitude: currentPos.lat, longitude: currentPos.lng } } },
+          destination: { location: { latLng: { latitude: destPos.lat, longitude: destPos.lng } } },
+          travelMode: "DRIVE",
+          routingPreference: "TRAFFIC_AWARE"
+        })
+      });
+      const routeData = await routeRes.json();
+      if (!routeData.routes || routeData.routes.length === 0) {
+        return alert("Could not calculate route.");
+      }
+
+      const encodedPolyline = routeData.routes[0].polyline.encodedPolyline;
+      const decodedPath = google.maps.geometry.encoding.decodePath(encodedPolyline);
+
+      routePolyline = new google.maps.Polyline({
+        path: decodedPath,
+        geodesic: true,
+        strokeColor: "#1A73E8",
+        strokeOpacity: 0.9,
+        strokeWeight: 5,
+        map: map
+      });
+
+      const destItem = {
+        name: dest.displayName.text,
+        address: dest.formattedAddress || "Destination",
+        lat: destPos.lat,
+        lng: destPos.lng,
+        badge: "🏁 Final Destination",
+        details: "Tap Navigate below for turn-by-turn voice guidance in Google Maps.",
+        isEv: false
+      };
+      addPin(destItem, `${PIN_BASE}/red-dot.png`);
+
+      const evRes = await fetch(PLACES_URL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Goog-Api-Key": API_KEY,
+          "X-Goog-FieldMask": "places.displayName,places.formattedAddress,places.location,places.evChargeOptions,places.currentOpeningHours"
+        },
+        body: JSON.stringify({
+          textQuery: "EV charging station",
+          includedType: "electric_vehicle_charging_station",
+          maxResultCount: 12,
+          searchAlongRouteParameters: {
+            polyline: { encodedPolyline: encodedPolyline }
+          }
+        })
+      });
+      const evData = await evRes.json();
+      const bounds = new google.maps.LatLngBounds();
+      bounds.extend(currentPos);
+      bounds.extend(destPos);
