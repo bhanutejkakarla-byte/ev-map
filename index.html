@@ -67,11 +67,11 @@
   <div class="top-card">
     <div class="search-row">
       <input id="searchInput" type="text" placeholder="Enter destination to find EV chargers..." />
-      <button onclick="performSearch()">Search</button>
+      <button id="btnSearch">Search</button>
     </div>
     <div class="toggle-row">
-      <button id="btnEv" class="toggle-btn active-ev" onclick="setMode(true)">⚡ EV Route Chargers</button>
-      <button id="btnPlace" class="toggle-btn" onclick="setMode(false)">🍽️ Places & Dining</button>
+      <button id="btnEv" class="toggle-btn active-ev">⚡ EV Route Chargers</button>
+      <button id="btnPlace" class="toggle-btn">🍽️ Places & Dining</button>
     </div>
     <div id="loader" class="loader">Searching...</div>
   </div>
@@ -81,7 +81,7 @@
   <div id="bottomCard" class="bottom-card">
     <div class="card-header">
       <div id="cardTitle" class="card-title"></div>
-      <button class="close-btn" onclick="closeCard()">✕</button>
+      <button id="btnClose" class="close-btn">✕</button>
     </div>
     <div id="cardBadge" class="card-badge"></div>
     <div id="cardAddress" class="card-address"></div>
@@ -126,10 +126,6 @@
           () => console.log("Using default location")
         );
       }
-
-      document.getElementById("searchInput").addEventListener("keypress", (e) => {
-        if (e.key === "Enter") performSearch();
-      });
     }
 
     function setMode(ev) {
@@ -262,3 +258,8 @@
       bounds.extend(destPos);
 
       const chargers = (evData.places || []).map(p => {
+        const evOpts = p.evChargeOptions || {};
+        const count = evOpts.connectorCount || 0;
+        const aggs = evOpts.connectorAggregation || [];
+        let details = aggs.length > 0
+          ? aggs.map(c => {
